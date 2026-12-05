@@ -70,6 +70,11 @@ public class TidalUser
     public string TokenType => _data.TokenType;
 
     public long UserId => _data.UserId;
-    public string CountryCode => _sessionInfo?.CountryCode ?? "";
+    // The session lookup can lag behind the user being made active (a fresh login,
+    // or a stored user just loaded), and Tidal rejects any call with an empty
+    // countryCode. The OAuth data carries the same country, so use it until then.
+    public string CountryCode => !string.IsNullOrEmpty(_sessionInfo?.CountryCode)
+        ? _sessionInfo!.CountryCode
+        : _data?.User?.CountryCode ?? "";
     public string SessionID => _sessionInfo?.SessionId ?? "";
 }
