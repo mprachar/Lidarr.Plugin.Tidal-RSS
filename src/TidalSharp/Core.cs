@@ -37,6 +37,17 @@ public class TidalClient
     public async Task<bool> Login(string? redirectUri = null, CancellationToken token = default)
     {
         var shouldCheckFile = _lastRedirectUri == null || _lastRedirectUri == redirectUri; // prevents us from loading the old user when the redirect uri is updated
+
+        // The indexer calls Login before every search. Reloading the stored user then
+        // swaps in a fresh user with no session while downloads are still using the
+        // old one, so their calls go out with an empty countryCode and fail. Keep the
+        // user that is already logged in.
+        if (shouldCheckFile && ActiveUser != null && !string.IsNullOrEmpty(ActiveUser.SessionID))
+        {
+            _lastRedirectUri = redirectUri;
+            return true;
+        }
+
         if (shouldCheckFile && await CheckForStoredUser(token))
         {
             _lastRedirectUri = redirectUri;
