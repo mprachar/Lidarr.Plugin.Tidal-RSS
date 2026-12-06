@@ -46,8 +46,8 @@ Lidarr.Plugin.Tidal-RSS/
 
 ### GitHub Actions (Automatic)
 Pushes to `main` trigger the build workflow which:
-1. Builds the plugin for .NET 8.0
-2. Creates a versioned zip: `Lidarr.Plugin.Tidal.net8.0.zip`
+1. Builds the plugin for .NET 10 (Lidarr 4; earlier net8 releases stay published for Lidarr 3)
+2. Creates a versioned zip: `Lidarr.Plugin.Tidal.RSS.net10.0.zip`
 3. Creates a draft GitHub release with the artifact
 
 ### Plugin Update in Lidarr
@@ -62,8 +62,8 @@ Lidarr can pull updates directly from GitHub:
 ```bash
 cd /home/mprachar/ClaudeWorkspace/Lidarr.Plugin.Tidal-RSS
 dotnet restore src/*.sln
-dotnet build src/*.sln -c Release -f net8.0
-# Output: _plugins/net8.0/Lidarr.Plugin.Tidal/
+dotnet build src/*.sln -c Release -f net10.0
+# Output: _plugins/net10.0/Lidarr.Plugin.Tidal/
 ```
 
 ### Deploy to Local Lidarr (Windows)
@@ -97,11 +97,11 @@ Monitors configured Tidal artists for new releases via RSS sync.
 
 ### Lidarr Instance
 - **URL**: http://192.168.10.10:8686
-- **Requires**: Lidarr `pr-plugins` branch (e.g., `ghcr.io/hotio/lidarr:pr-plugins`)
-- **Min Version**: 3.0.0.4855
+- **Requires**: a Lidarr build with plugin support (`nightly` 4.x; the 3.x `develop`/`pr-plugins` builds load the older net8 releases)
+- **Min Version**: 4.0.0.5260 for net10 builds (net8 release 10.1.0.4331 and earlier need 3.0.0.4855)
 
 ### Development
-- **.NET**: 8.0
+- **.NET**: 10.0
 - **IDE**: Visual Studio or VS Code with C# extension
 - **Build**: `dotnet build`
 
