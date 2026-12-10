@@ -54,14 +54,22 @@ namespace NzbDrone.Core.Download.Clients.Tidal
             }
         }
 
+        // Windows' invalid file-name characters, used on every OS. On Linux, Path.GetInvalidFileNameChars()
+        // is only '/' and '\0', so a title like "o\i" became a folder named "o\i", and Lidarr's OsPath then
+        // read that '\' as a separator ("o/i") and found no files. The share may also be SMB.
+        private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars()
+            .Concat(new[] { '"', '<', '>', '|', ':', '*', '?', '\\', '/' })
+            .Concat(Enumerable.Range(0, 32).Select(i => (char)i))
+            .Distinct()
+            .ToArray();
+
         public static string CleanPath(string str)
         {
-            var invalid = Path.GetInvalidFileNameChars();
-            for (var i = 0; i < invalid.Length; i++)
+            foreach (var c in InvalidFileNameChars)
             {
-                var c = invalid[i];
                 str = str.Replace(c, '_');
             }
+
             return str;
         }
     }
