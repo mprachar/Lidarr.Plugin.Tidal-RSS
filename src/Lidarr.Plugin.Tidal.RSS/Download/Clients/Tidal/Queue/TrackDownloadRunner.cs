@@ -47,7 +47,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 }
                 catch (Exception ex) when (!cancellation.IsCancellationRequested)
                 {
-                    // An HTTP timeout arrives as a TaskCanceledException too. Only our own token means
+                    // An HTTP timeout can arrive as a TaskCanceledException too. Only our own token means
                     // the download was removed; anything else is a track that did not arrive.
                     onError(id, ex);
                     return false;

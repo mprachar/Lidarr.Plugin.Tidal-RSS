@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using NLog;
 using NUnit.Framework;
 using NzbDrone.Common.Cache;
@@ -26,7 +27,7 @@ namespace Lidarr.Plugin.Tidal.RSS.Test
         [TearDown]
         public void TearDown() => Directory.Delete(_settings.DownloadPath, true);
 
-        private static PersistedDownloadItem Saved(string id, string status, string message = null, string folder = null) => new()
+        private static PersistedDownloadItem Saved(string id, string status, string message = null, string[] tracks = null) => new()
         {
             Id = id,
             TidalUrl = "https://tidal.com/album/" + id,
@@ -35,7 +36,7 @@ namespace Lidarr.Plugin.Tidal.RSS.Test
             Title = "Album " + id,
             Artist = "Artist",
             FailureMessage = message,
-            DownloadFolder = folder,
+            Tracks = tracks?.Select(t => new PersistedTrack { Id = t, Chunks = 1 }).ToArray(),
         };
 
         private TidalProxy GivenQueue(params PersistedDownloadItem[] items)
@@ -73,22 +74,54 @@ namespace Lidarr.Plugin.Tidal.RSS.Test
             Assert.That((restored.Status, restored.FailureMessage, restored.IsReported), Is.EqualTo((DownloadItemStatus.Failed, "why", true)));
         }
 
-        [TestCase("Completed", "/x/Artist/Album", true)]
-        [TestCase("Failed", "/x/Artist/Album", false)]
-        [TestCase("Completed", "/x/Artist/Other", false)]
-        public void should_know_when_another_live_download_uses_the_folder(string status, string folder, bool shared)
+        [Test]
+        public async Task should_fail_the_album_when_a_track_fails_twice()
         {
-            var proxy = GivenQueue(Saved("1", "Failed", "why", "/x/Artist/Album"), Saved("2", status, null, folder));
+            var item = DownloadItem.FromPersisted(Saved("1", "Queued", tracks: ["t1", "t2"]));
 
-            Assert.That(proxy.SharesFolder("1", _settings), Is.EqualTo(shared));
+            await item.DownloadTracks((id, _) => id == "t2" ? throw new InvalidOperationException() : Task.CompletedTask, (_, _) => { }, TimeSpan.Zero);
+
+            Assert.That((item.Status, item.IsReported), Is.EqualTo((DownloadItemStatus.Failed, true)));
+            Assert.That(item.FailureMessage, Does.StartWith("1 of 2 tracks").And.Contains("t2"));
         }
 
         [Test]
-        public void should_not_call_an_unknown_or_folderless_download_shared()
+        public async Task should_complete_the_album_when_the_retry_works()
         {
-            var proxy = GivenQueue(Saved("1", "Failed", "why"), Saved("2", "Completed"));
+            var item = DownloadItem.FromPersisted(Saved("1", "Queued", tracks: ["t1"]));
+            var tries = 0;
 
-            Assert.That((proxy.SharesFolder("1", _settings), proxy.SharesFolder("nope", _settings)), Is.EqualTo((false, false)));
+            await item.DownloadTracks((_, _) => tries++ == 0 ? throw new InvalidOperationException() : Task.CompletedTask, (_, _) => { }, TimeSpan.Zero);
+
+            Assert.That((item.Status, item.FailureMessage), Is.EqualTo((DownloadItemStatus.Completed, (string)null)));
+        }
+
+        [Test]
+        public void should_report_a_download_that_stopped_with_an_error()
+        {
+            // Without a track list the download throws before the first track
+            var proxy = GivenQueue(Saved("1", "Queued"));
+
+            Assert.That(() => proxy.GetQueue(_settings).Single().Status, Is.EqualTo(DownloadItemStatus.Failed).After(5000, 20));
+            Assert.That(proxy.GetQueue(_settings).Single().Message, Is.Not.Empty);
+        }
+
+        [Test]
+        public void should_keep_two_orders_of_one_album_after_a_restart()
+        {
+            var again = Saved("2", "Completed");
+            again.TidalUrl = Saved("1", "Failed").TidalUrl;
+
+            Assert.That(GivenQueue(Saved("1", "Failed"), again).GetQueue(_settings).Single().DownloadId, Is.EqualTo("2"));
+            Assert.That(QueuePersistence.Load(QueueFile, Logger), Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void should_give_each_order_its_own_folder()
+        {
+            var item = DownloadItem.FromPersisted(Saved("3b2a3caa-e630-41c6-b57c-d1ebe1ce6297", "Queued"));
+
+            Assert.That(item.AlbumFolder("Artist/Album"), Is.EqualTo("Artist/Album [3b2a3caa]"));
         }
     }
 }

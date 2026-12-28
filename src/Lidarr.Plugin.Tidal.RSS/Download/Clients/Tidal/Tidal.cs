@@ -48,7 +48,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal
 
         public override void RemoveItem(DownloadClientItem item, bool deleteData)
         {
-            if (deleteData && !_proxy.SharesFolder(item.DownloadId, Settings))
+            if (deleteData)
                 DeleteItemData(item);
 
             _proxy.RemoveFromQueue(item.DownloadId, Settings);

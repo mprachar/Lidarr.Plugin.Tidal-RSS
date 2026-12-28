@@ -19,7 +19,6 @@ namespace NzbDrone.Core.Download.Clients.Tidal
         List<DownloadClientItem> GetQueue(TidalSettings settings);
         Task<string> Download(RemoteAlbum remoteAlbum, TidalSettings settings);
         void RemoveFromQueue(string downloadId, TidalSettings settings);
-        bool SharesFolder(string downloadId, TidalSettings settings);
     }
 
     public class TidalProxy : ITidalProxy
@@ -83,14 +82,6 @@ namespace NzbDrone.Core.Download.Clients.Tidal
             var item = _taskQueue.GetQueueListing().FirstOrDefault(a => a.ID == downloadId);
             if (item != null)
                 _taskQueue.RemoveItem(item);
-        }
-
-        public bool SharesFolder(string downloadId, TidalSettings settings)
-        {
-            _taskQueue.SetSettings(settings);
-            EnsureLoaded(settings);
-
-            return _taskQueue.SharesFolder(downloadId);
         }
 
         public async Task<string> Download(RemoteAlbum remoteAlbum, TidalSettings settings)

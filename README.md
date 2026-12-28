@@ -58,8 +58,8 @@ imports under the composer rather than the performer.
 A track that fails is tried once more, 30 seconds after the rest of the album is done. If it fails
 again, the album is reported to Lidarr as a failed download. Lidarr then does what it does for any
 other client: with **Remove Failed** and **Redownload Failed** on, it blocklists that Tidal release,
-searches again and deletes the partial folder. The folder is kept when another Tidal order of the
-same album uses it.
+searches again and deletes the partial folder. Every order downloads to a folder of its own
+(`Artist/Album [order ID]`), so another order of the same album is not touched.
 
 Failures saved by versions before this one stay in `.tidal-queue.json` but are not reported.
 
