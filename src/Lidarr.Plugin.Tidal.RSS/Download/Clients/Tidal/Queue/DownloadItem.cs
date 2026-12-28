@@ -87,6 +87,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 Status = status,
                 TotalSize = persisted.TotalSize,
                 DownloadFolder = persisted.DownloadFolder,
+                FailureMessage = persisted.FailureMessage,
                 _tidalUrl = tidalUrl,
                 _tidalAlbum = tidalAlbum,
                 _tracks = tracks,
@@ -108,14 +109,24 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
         public AudioQuality Bitrate { get; private set; }
         public DownloadItemStatus Status { get; set; }
 
-        public float Progress { get => _chunksDownloaded / (float)Math.Max(_chunksTotal, 1); }
+        // A retried track counts its chunks twice
+        public float Progress { get => Math.Min(_chunksDownloaded / (float)Math.Max(_chunksTotal, 1), 1f); }
         public long DownloadedSize { get => (long)(Progress * TotalSize); }
         public long TotalSize { get; private set; }
 
         private int _chunksDownloaded;
         private int _chunksTotal;
 
-        public int FailedTracks { get; private set; }
+        public string FailureMessage { get; private set; }
+
+        /// <summary>
+        /// Whether Lidarr is told about this item. A failure saved by a plugin version that hid failures
+        /// has no message and stays hidden: reporting them all at once would blocklist and search again
+        /// for every album that failed since the queue file was created.
+        /// </summary>
+        public bool IsReported => Status != DownloadItemStatus.Failed || FailureMessage != null;
+
+        private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
         private (string id, int chunks)[] _tracks;
         private TidalURL _tidalUrl;
@@ -140,6 +151,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 Explicit = Explicit,
                 TotalSize = TotalSize,
                 DownloadFolder = DownloadFolder,
+                FailureMessage = FailureMessage,
                 TidalAlbumJson = _tidalAlbum?.ToString(Newtonsoft.Json.Formatting.None),
                 Tracks = _tracks?.Select(t => new PersistedTrack { Id = t.id, Chunks = t.chunks }).ToArray(),
             };
@@ -147,42 +159,40 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
 
         public async Task DoDownload(TidalSettings settings, Logger logger, CancellationToken cancellation = default)
         {
-            List<Task> tasks = new();
-            // Reduced from 3 to 2 concurrent downloads to help prevent "Too many open files" errors
-            using SemaphoreSlim semaphore = new(2, 2);
-            foreach (var (trackId, trackSize) in _tracks)
-            {
-                tasks.Add(Task.Run(async () =>
+            // Two at a time (was three) to help prevent "Too many open files" errors
+            var failed = await TrackDownloadRunner.RunAsync(
+                _tracks.Select(t => t.id).ToList(),
+                async (trackId, token) =>
                 {
-                    await semaphore.WaitAsync(cancellation);
-                    try
+                    await DoTrackDownload(trackId, settings, token);
+                    if (settings.DownloadDelay)
                     {
-                        await DoTrackDownload(trackId, settings, cancellation);
-                        if (settings.DownloadDelay)
-                        {
-                            var delay = (float)Random.Shared.NextDouble() * (settings.DownloadDelayMax - settings.DownloadDelayMin) + settings.DownloadDelayMin;
-                            await Task.Delay((int)(delay * 1000));
-                        }
+                        var delay = (float)Random.Shared.NextDouble() * (settings.DownloadDelayMax - settings.DownloadDelayMin) + settings.DownloadDelayMin;
+                        await Task.Delay((int)(delay * 1000), token);
                     }
-                    catch (TaskCanceledException) { }
-                    catch (Exception ex)
-                    {
-                        logger.Error("Error while downloading Tidal track " + trackId);
-                        logger.Error(ex.ToString());
-                        FailedTracks++;
-                    }
-                    finally
-                    {
-                        semaphore.Release();
-                    }
-                }, cancellation));
-            }
+                },
+                (trackId, ex) =>
+                {
+                    logger.Error("Error while downloading Tidal track " + trackId);
+                    logger.Error(ex.ToString());
+                },
+                concurrency: 2,
+                RetryDelay,
+                cancellation);
 
-            await Task.WhenAll(tasks);
-            if (FailedTracks > 0)
-                Status = DownloadItemStatus.Failed;
+            if (failed.Count > 0)
+                Fail($"{failed.Count} of {_tracks.Length} tracks could not be downloaded from Tidal in two tries (track IDs: {string.Join(", ", failed)})");
             else
                 Status = DownloadItemStatus.Completed;
+        }
+
+        /// <summary>
+        /// Marks the download failed. The message is what makes it visible to Lidarr: see <see cref="IsReported"/>.
+        /// </summary>
+        public void Fail(string message)
+        {
+            FailureMessage = message;
+            Status = DownloadItemStatus.Failed;
         }
 
         private async Task DoTrackDownload(string track, TidalSettings settings, CancellationToken cancellation = default)

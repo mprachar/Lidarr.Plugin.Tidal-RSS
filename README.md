@@ -53,6 +53,19 @@ Indexer settings → **Manual Album Pins** (advanced). Each row is a key/value p
 The Lidarr artist name is still forced onto the resulting release, so a pinned classical album
 imports under the composer rather than the performer.
 
+## Failed downloads
+
+A track that fails is tried once more, 30 seconds after the rest of the album is done. If it fails
+again, the album is reported to Lidarr as a failed download. Lidarr then does what it does for any
+other client: with **Remove Failed** and **Redownload Failed** on, it blocklists that Tidal release,
+searches again and deletes the partial folder. The folder is kept when another Tidal order of the
+same album uses it.
+
+Failures saved by versions before this one stay in `.tidal-queue.json` but are not reported.
+
+The queue is saved in the client's **Download Path**, so give each Lidarr instance its own folder.
+Two instances on one folder overwrite each other's queue.
+
 ## Installation
 This requires your Lidarr setup to be using the `plugins` branch. My docker-compose is setup like the following.
 ```yml

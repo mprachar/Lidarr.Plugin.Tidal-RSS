@@ -63,7 +63,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
-                    item.Status = DownloadItemStatus.Failed;
+                    item.Fail("The download stopped with an error; see the Lidarr log");
                     _logger.Error("Error while downloading Tidal album " + item.Title);
                     _logger.Error(ex.ToString());
                 }
@@ -132,6 +132,19 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
         {
             lock (_lock)
                 return _items.ToArray();
+        }
+
+        /// <summary>
+        /// Whether another live download writes to, or waits to be imported from, this item's folder.
+        /// The folder is named after artist and album, so two orders of one album share it.
+        /// </summary>
+        public bool SharesFolder(string downloadId)
+        {
+            lock (_lock)
+            {
+                var folder = _items.FirstOrDefault(i => i.ID == downloadId)?.DownloadFolder;
+                return folder != null && _items.Any(i => i.ID != downloadId && i.DownloadFolder == folder && i.Status != DownloadItemStatus.Failed);
+            }
         }
 
         public CancellationToken GetTokenForItem(DownloadItem item)

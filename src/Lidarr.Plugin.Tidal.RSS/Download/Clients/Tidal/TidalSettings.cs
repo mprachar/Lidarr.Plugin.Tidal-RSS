@@ -18,7 +18,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal
     {
         private static readonly TidalSettingsValidator Validator = new TidalSettingsValidator();
 
-        [FieldDefinition(0, Label = "Download Path", Type = FieldType.Textbox)]
+        [FieldDefinition(0, Label = "Download Path", HelpText = "The plugin keeps its queue in this folder, so two Lidarr instances must not use the same one.", Type = FieldType.Textbox)]
         public string DownloadPath { get; set; } = "";
 
         [FieldDefinition(1, Label = "Extract FLAC From M4A", HelpText = "Extracts FLAC data from the Tidal-provided M4A files.", HelpTextWarning = "This requires FFMPEG and FFProbe to be available to Lidarr.", Type = FieldType.Checkbox)]

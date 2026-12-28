@@ -19,6 +19,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal
         List<DownloadClientItem> GetQueue(TidalSettings settings);
         Task<string> Download(RemoteAlbum remoteAlbum, TidalSettings settings);
         void RemoveFromQueue(string downloadId, TidalSettings settings);
+        bool SharesFolder(string downloadId, TidalSettings settings);
     }
 
     public class TidalProxy : ITidalProxy
@@ -63,11 +64,13 @@ namespace NzbDrone.Core.Download.Clients.Tidal
             EnsureLoaded(settings);
 
             var listing = _taskQueue.GetQueueListing();
+            // Lidarr blocklists a failed release, searches again and removes the item
+            var failed = listing.Where(x => x.Status == DownloadItemStatus.Failed && x.IsReported);
             var completed = listing.Where(x => x.Status == DownloadItemStatus.Completed);
             var queue = listing.Where(x => x.Status == DownloadItemStatus.Queued);
             var current = listing.Where(x => x.Status == DownloadItemStatus.Downloading);
 
-            var result = completed.Concat(current).Concat(queue).Where(x => x != null).Select(ToDownloadClientItem).ToList();
+            var result = completed.Concat(failed).Concat(current).Concat(queue).Where(x => x != null).Select(ToDownloadClientItem).ToList();
 
             return result;
         }
@@ -80,6 +83,14 @@ namespace NzbDrone.Core.Download.Clients.Tidal
             var item = _taskQueue.GetQueueListing().FirstOrDefault(a => a.ID == downloadId);
             if (item != null)
                 _taskQueue.RemoveItem(item);
+        }
+
+        public bool SharesFolder(string downloadId, TidalSettings settings)
+        {
+            _taskQueue.SetSettings(settings);
+            EnsureLoaded(settings);
+
+            return _taskQueue.SharesFolder(downloadId);
         }
 
         public async Task<string> Download(RemoteAlbum remoteAlbum, TidalSettings settings)
@@ -121,6 +132,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal
                 RemainingSize = x.TotalSize - x.DownloadedSize,
                 RemainingTime = GetRemainingTime(x),
                 Status = x.Status,
+                Message = x.Status == DownloadItemStatus.Failed ? x.FailureMessage : null,
                 CanMoveFiles = true,
                 CanBeRemoved = true,
             };

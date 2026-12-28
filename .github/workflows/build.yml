@@ -60,6 +60,8 @@ jobs:
         run: |
           dotnet restore src/*.sln /p:WarningsNotAsErrors="NU1902%3BNU1903"
           dotnet build src/*.sln /p:WarningsNotAsErrors="NU1902%3BNU1903" -c Release -f ${{ matrix.framework }}
+      - name: Test
+        run: dotnet test src/${{ env.PLUGIN_NAME }}.Test /p:WarningsNotAsErrors="NU1902%3BNU1903" /p:SolutionDir="${{ github.workspace }}/src/" -c Release
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
