@@ -19,6 +19,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
 
         private readonly List<Task> _runningTasks = new();
         private readonly object _lock = new();
+        private readonly object _persistLock = new();
 
         private TidalSettings _settings;
         private readonly Logger _logger;
@@ -63,7 +64,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
-                    item.Status = DownloadItemStatus.Failed;
+                    item.Fail("The download stopped with an error; see the Lidarr log");
                     _logger.Error("Error while downloading Tidal album " + item.Title);
                     _logger.Error(ex.ToString());
                 }
@@ -153,16 +154,14 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
 
             lock (_lock)
             {
-                var existingUrls = new HashSet<string>(_items
-                    .Where(i => i.TidalUrlInfo != null)
-                    .Select(i => i.TidalUrlInfo.Url));
+                var existingIds = _items.Select(i => i.ID).ToHashSet();
 
                 foreach (var p in persisted)
                 {
                     try
                     {
-                        // Deduplicate by Tidal URL
-                        if (existingUrls.Contains(p.TidalUrl))
+                        // By ID, not URL: every order of one album, at any quality, has the same URL
+                        if (existingIds.Contains(p.Id))
                             continue;
 
                         var item = DownloadItem.FromPersisted(p);
@@ -178,7 +177,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                             _queue.Writer.TryWrite(item);
                         }
 
-                        existingUrls.Add(p.TidalUrl);
+                        existingIds.Add(p.Id);
                         loaded++;
                     }
                     catch (Exception ex)
@@ -199,12 +198,16 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
         private void PersistQueue()
         {
             if (_persistPath == null) return;
-            List<PersistedDownloadItem> snapshot;
-            lock (_lock)
+            // Held across the write, so an older snapshot never lands after a newer one
+            lock (_persistLock)
             {
-                snapshot = _items.Select(i => i.ToPersistedItem(i.RemoteAlbum?.Artist?.Name)).ToList();
+                List<PersistedDownloadItem> snapshot;
+                lock (_lock)
+                {
+                    snapshot = _items.Select(i => i.ToPersistedItem(i.RemoteAlbum?.Artist?.Name)).ToList();
+                }
+                QueuePersistence.Save(snapshot, _persistPath, _logger);
             }
-            QueuePersistence.Save(snapshot, _persistPath, _logger);
         }
     }
 }

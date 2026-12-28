@@ -66,6 +66,12 @@ dotnet build src/*.sln -c Release -f net10.0
 # Output: _plugins/net10.0/Lidarr.Plugin.Tidal/
 ```
 
+### Tests
+`src/Lidarr.Plugin.Tidal.RSS.Test` (NUnit) is not in the solution. With the submodule checked out:
+```bash
+dotnet test src/Lidarr.Plugin.Tidal.RSS.Test "-p:WarningsNotAsErrors=NU1902%3BNU1903" -p:SolutionDir=$PWD/src/ -c Release
+```
+
 ### Deploy to Local Lidarr (Windows)
 Debug builds auto-copy to: `C:\ProgramData\Lidarr\plugins\mprachar\Lidarr.Plugin.Tidal-RSS`
 

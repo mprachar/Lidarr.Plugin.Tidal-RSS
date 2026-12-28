@@ -86,7 +86,10 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 Bitrate = quality,
                 Status = status,
                 TotalSize = persisted.TotalSize,
-                DownloadFolder = persisted.DownloadFolder,
+                // An unfinished order starts over and sets its folder again. One saved by an older version
+                // names a folder it may share, which Lidarr would delete if the order failed first
+                DownloadFolder = status == DownloadItemStatus.Queued ? null : persisted.DownloadFolder,
+                FailureMessage = persisted.FailureMessage,
                 _tidalUrl = tidalUrl,
                 _tidalAlbum = tidalAlbum,
                 _tracks = tracks,
@@ -108,14 +111,24 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
         public AudioQuality Bitrate { get; private set; }
         public DownloadItemStatus Status { get; set; }
 
-        public float Progress { get => _chunksDownloaded / (float)Math.Max(_chunksTotal, 1); }
+        // A retried track counts its chunks twice
+        public float Progress { get => Math.Min(_chunksDownloaded / (float)Math.Max(_chunksTotal, 1), 1f); }
         public long DownloadedSize { get => (long)(Progress * TotalSize); }
         public long TotalSize { get; private set; }
 
         private int _chunksDownloaded;
         private int _chunksTotal;
 
-        public int FailedTracks { get; private set; }
+        public string FailureMessage { get; private set; }
+
+        /// <summary>
+        /// Whether Lidarr is told about this item. A failure saved by a plugin version that hid failures
+        /// has no message and stays hidden: reporting them all at once would blocklist and search again
+        /// for every album that failed since the queue file was created.
+        /// </summary>
+        public bool IsReported => Status != DownloadItemStatus.Failed || FailureMessage != null;
+
+        private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
         private (string id, int chunks)[] _tracks;
         private TidalURL _tidalUrl;
@@ -140,52 +153,60 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 Explicit = Explicit,
                 TotalSize = TotalSize,
                 DownloadFolder = DownloadFolder,
+                FailureMessage = FailureMessage,
                 TidalAlbumJson = _tidalAlbum?.ToString(Newtonsoft.Json.Formatting.None),
                 Tracks = _tracks?.Select(t => new PersistedTrack { Id = t.id, Chunks = t.chunks }).ToArray(),
             };
         }
 
-        public async Task DoDownload(TidalSettings settings, Logger logger, CancellationToken cancellation = default)
-        {
-            List<Task> tasks = new();
-            // Reduced from 3 to 2 concurrent downloads to help prevent "Too many open files" errors
-            using SemaphoreSlim semaphore = new(2, 2);
-            foreach (var (trackId, trackSize) in _tracks)
+        public Task DoDownload(TidalSettings settings, Logger logger, CancellationToken cancellation = default) => DownloadTracks(
+            async (trackId, token) =>
             {
-                tasks.Add(Task.Run(async () =>
+                await DoTrackDownload(trackId, settings, logger, token);
+                if (settings.DownloadDelay)
                 {
-                    await semaphore.WaitAsync(cancellation);
-                    try
-                    {
-                        await DoTrackDownload(trackId, settings, cancellation);
-                        if (settings.DownloadDelay)
-                        {
-                            var delay = (float)Random.Shared.NextDouble() * (settings.DownloadDelayMax - settings.DownloadDelayMin) + settings.DownloadDelayMin;
-                            await Task.Delay((int)(delay * 1000));
-                        }
-                    }
-                    catch (TaskCanceledException) { }
-                    catch (Exception ex)
-                    {
-                        logger.Error("Error while downloading Tidal track " + trackId);
-                        logger.Error(ex.ToString());
-                        FailedTracks++;
-                    }
-                    finally
-                    {
-                        semaphore.Release();
-                    }
-                }, cancellation));
-            }
+                    var delay = (float)Random.Shared.NextDouble() * (settings.DownloadDelayMax - settings.DownloadDelayMin) + settings.DownloadDelayMin;
+                    await Task.Delay((int)(delay * 1000), token);
+                }
+            },
+            (trackId, ex) =>
+            {
+                logger.Error("Error while downloading Tidal track " + trackId);
+                logger.Error(ex.ToString());
+            },
+            RetryDelay,
+            cancellation);
 
-            await Task.WhenAll(tasks);
-            if (FailedTracks > 0)
-                Status = DownloadItemStatus.Failed;
+        internal async Task DownloadTracks(Func<string, CancellationToken, Task> download, Action<string, Exception> onError, TimeSpan retryDelay, CancellationToken cancellation = default)
+        {
+            // Two at a time (was three) to help prevent "Too many open files" errors
+            var failed = await TrackDownloadRunner.RunAsync(_tracks.Select(t => t.id).ToList(), download, onError, 2, retryDelay, cancellation);
+
+            if (failed.Count > 0)
+                Fail($"{failed.Count} of {_tracks.Length} tracks could not be downloaded from Tidal in two tries (track IDs: {string.Join(", ", failed)})");
             else
                 Status = DownloadItemStatus.Completed;
         }
 
-        private async Task DoTrackDownload(string track, TidalSettings settings, CancellationToken cancellation = default)
+        /// <summary>
+        /// Every order has its own folder. Lidarr deletes the folder of a failed download, so two orders of
+        /// one album must not share it; the start of the order's ID tells them apart.
+        /// </summary>
+        internal string TrackPath(string downloadPath, string ext, JObject page) => Path.Combine(
+            downloadPath,
+            $"{MetadataUtilities.GetFilledTemplate("%albumartist%/%album%", ext, page, _tidalAlbum)} [{ID.Split('-')[0]}]",
+            MetadataUtilities.GetFilledTemplate("%volume% - %track% - %title%.%ext%", ext, page, _tidalAlbum));
+
+        /// <summary>
+        /// Marks the download failed. The message is what makes it visible to Lidarr: see <see cref="IsReported"/>.
+        /// </summary>
+        public void Fail(string message)
+        {
+            FailureMessage = message;
+            Status = DownloadItemStatus.Failed;
+        }
+
+        private async Task DoTrackDownload(string track, TidalSettings settings, Logger logger, CancellationToken cancellation = default)
         {
             var page = await TidalAPI.Instance.Client.API.GetTrack(track, cancellation);
             var songTitle = API.CompleteTitleFromPage(page);
@@ -194,7 +215,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
             var duration = page["duration"]!.Value<int>();
 
             var ext = (await TidalAPI.Instance.Client.Downloader.GetExtensionForTrack(track, Bitrate)).TrimStart('.');
-            var outPath = Path.Combine(settings.DownloadPath, MetadataUtilities.GetFilledTemplate("%albumartist%/%album%/", ext, page, _tidalAlbum), MetadataUtilities.GetFilledTemplate("%volume% - %track% - %title%.%ext%", ext, page, _tidalAlbum));
+            var outPath = TrackPath(settings.DownloadPath, ext, page);
             var outDir = Path.GetDirectoryName(outPath)!;
 
             DownloadFolder = outDir;
@@ -204,6 +225,38 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
             await TidalAPI.Instance.Client.Downloader.WriteRawTrackToFile(track, Bitrate, outPath, (i) => _chunksDownloaded++, cancellation);
             outPath = HandleAudioConversion(outPath, settings);
 
+            var (plainLyrics, syncLyrics) = (string.Empty, (string)null);
+            try
+            {
+                (plainLyrics, syncLyrics) = await FetchLyrics(track, songTitle, artistName, albumTitle, duration, settings, cancellation);
+            }
+            catch (Exception ex) when (!cancellation.IsCancellationRequested)
+            {
+                // The audio is here; a lyrics service that is down must not fail the album
+                logger.Warn(ex, "Could not fetch lyrics for Tidal track " + track);
+            }
+
+            await TidalAPI.Instance.Client.Downloader.ApplyMetadataToFile(track, outPath, MediaResolution.s640, plainLyrics, token: cancellation);
+
+            if (syncLyrics != null)
+                await CreateLrcFile(TrackPath(settings.DownloadPath, "lrc", page), syncLyrics);
+
+            // TODO: this is currently a waste of resources, if this pr ever gets merged, it can be reenabled
+            // https://github.com/Lidarr/Lidarr/pull/4370
+            /* try
+            {
+                string artOut = Path.Combine(outDir, "folder.jpg");
+                if (!File.Exists(artOut))
+                {
+                    byte[] bigArt = await TidalAPI.Instance.Client.Downloader.GetArtBytes(page["DATA"]!["ALB_PICTURE"]!.ToString(), 1024, cancellation);
+                    await File.WriteAllBytesAsync(artOut, bigArt, cancellation);
+                }
+            }
+            catch (UnavailableArtException) { } */
+        }
+
+        private static async Task<(string plainLyrics, string syncLyrics)> FetchLyrics(string track, string songTitle, string artistName, string albumTitle, int duration, TidalSettings settings, CancellationToken cancellation)
+        {
             var plainLyrics = string.Empty;
             string syncLyrics = null;
 
@@ -228,23 +281,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 }
             }
 
-            await TidalAPI.Instance.Client.Downloader.ApplyMetadataToFile(track, outPath, MediaResolution.s640, plainLyrics, token: cancellation);
-
-            if (syncLyrics != null)
-                await CreateLrcFile(Path.Combine(outDir, MetadataUtilities.GetFilledTemplate("%volume% - %track% - %title%.%ext%", "lrc", page, _tidalAlbum)), syncLyrics);
-
-            // TODO: this is currently a waste of resources, if this pr ever gets merged, it can be reenabled
-            // https://github.com/Lidarr/Lidarr/pull/4370
-            /* try
-            {
-                string artOut = Path.Combine(outDir, "folder.jpg");
-                if (!File.Exists(artOut))
-                {
-                    byte[] bigArt = await TidalAPI.Instance.Client.Downloader.GetArtBytes(page["DATA"]!["ALB_PICTURE"]!.ToString(), 1024, cancellation);
-                    await File.WriteAllBytesAsync(artOut, bigArt, cancellation);
-                }
-            }
-            catch (UnavailableArtException) { } */
+            return (plainLyrics, syncLyrics);
         }
 
         private string HandleAudioConversion(string filePath, TidalSettings settings)

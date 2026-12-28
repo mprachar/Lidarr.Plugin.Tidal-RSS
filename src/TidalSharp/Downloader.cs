@@ -68,7 +68,7 @@ public class Downloader
             .Resource(Globals.GetImageResoursePath(id, resolution));
         var response = await _client.ProcessRequestAsync(request);
 
-        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        if (response.HasHttpError)
         {
             throw new UnavailableMediaException($"The image with {id} with resolution {resolution} is unavailable.");
         }
@@ -164,7 +164,8 @@ public class Downloader
     // tidal-dl-ng uses ffmpeg but thats not ideal in this case
     private async Task<(MemoryStream stream, StreamManifest manifest)> GetTrackStream(string trackId, AudioQuality quality, Action<int>? onChunkDownloaded = null, CancellationToken token = default)
     {
-        var trackStreamData = await GetTrackStreamData(trackId, quality, token);
+        // The cached manifest dates from when the album was ordered, and its stream URLs expire
+        var trackStreamData = await GetTrackStreamData(trackId, quality, token, fresh: true);
         var streamManifest = new StreamManifest(trackStreamData);
 
         var urls = streamManifest.Urls;
@@ -178,6 +179,9 @@ public class Downloader
             var request = _client
                 .BuildRequest(url);
             var response = await _client.ProcessRequestAsync(request);
+
+            if (response.HasHttpError)
+                throw new APIException($"Part {i + 1} of {urls.Length} of track {trackId} returned HTTP {(int)response.StatusCode}");
 
             outStream.Write(response.ResponseData);
             onChunkDownloaded?.Invoke(i+1);
@@ -200,9 +204,9 @@ public class Downloader
         return (outStream, streamManifest);
     }
 
-    private async Task<TrackStreamData> GetTrackStreamData(string trackId, AudioQuality quality, CancellationToken token = default)
+    private async Task<TrackStreamData> GetTrackStreamData(string trackId, AudioQuality quality, CancellationToken token = default, bool fresh = false)
     {
-        if (_cachedStreamData.TryGetValue((trackId, quality), out TrackStreamData? data))
+        if (!fresh && _cachedStreamData.TryGetValue((trackId, quality), out TrackStreamData? data))
             return data;
 
         var result = await _api.Call(HttpMethod.Get, $"tracks/{trackId}/playbackinfopostpaywall",
@@ -216,7 +220,7 @@ public class Downloader
         );
         var streamData = result.ToObject<TrackStreamData>()!;
         lock (_cachedStreamData)
-            _cachedStreamData.Add((trackId, quality), streamData);
+            _cachedStreamData[(trackId, quality)] = streamData;
         return streamData;
     }
 

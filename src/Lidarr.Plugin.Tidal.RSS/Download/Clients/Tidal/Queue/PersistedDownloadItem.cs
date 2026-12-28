@@ -19,6 +19,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
         public bool Explicit { get; set; }
         public long TotalSize { get; set; }
         public string DownloadFolder { get; set; }
+        public string FailureMessage { get; set; }
         public string TidalAlbumJson { get; set; }
         public PersistedTrack[] Tracks { get; set; }
     }
