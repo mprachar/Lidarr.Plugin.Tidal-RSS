@@ -117,17 +117,19 @@ namespace Lidarr.Plugin.Tidal.RSS.Test
             Assert.That(QueuePersistence.Load(QueueFile, Logger), Has.Count.EqualTo(2));
         }
 
-        [Test]
-        public void should_give_each_order_its_own_folder()
+        [TestCase("Artist", "Album", "Song", "Artist/Album [3b2a3caa]/01 - 02 - Song.flac")]
+        [TestCase("R.E.M.", "Favor (From: The Album)", "Who?", "R.E.M_/Favor (From_ The Album) [3b2a3caa]/01 - 02 - Who_.flac")]
+        [TestCase("..", "a/b\\\\c*\\\"d\\\"", "<e>|f\\t ", "._/a_b_c__d_ [3b2a3caa]/01 - 02 - _e__f__.flac")]
+        public void should_give_each_order_its_own_folder_with_names_a_share_can_show(string artist, string album, string song, string expected)
         {
             var saved = Saved("3b2a3caa-e630-41c6-b57c-d1ebe1ce6297", "Queued");
-            saved.TidalAlbumJson = """{"title":"Album","artist":{"name":"Artist"},"artists":[],"numberOfTracks":1,"numberOfVolumes":1}""";
+            saved.TidalAlbumJson = $$"""{"title":"{{album}}","artist":{"name":"{{artist}}"},"artists":[],"numberOfTracks":1,"numberOfVolumes":1}""";
             // By reflection: the built plugin carries its own copy of the JSON library, so its JObject is another type
             var trackPath = typeof(DownloadItem).GetMethod("TrackPath", BindingFlags.Instance | BindingFlags.NonPublic);
             var page = trackPath!.GetParameters()[2].ParameterType.GetMethod("Parse", new[] { typeof(string) })!
-                .Invoke(null, new object[] { """{"title":"Song","artist":{"name":"Artist"},"artists":[],"trackNumber":2,"volumeNumber":1}""" });
+                .Invoke(null, new object[] { $$"""{"title":"{{song}}","artist":{"name":"Artist"},"artists":[],"trackNumber":2,"volumeNumber":1}""" });
 
-            Assert.That(trackPath.Invoke(DownloadItem.FromPersisted(saved), new[] { "/data", "flac", page }), Is.EqualTo("/data/Artist/Album [3b2a3caa]/01 - 02 - Song.flac"));
+            Assert.That(trackPath.Invoke(DownloadItem.FromPersisted(saved), new[] { "/data", "flac", page }), Is.EqualTo("/data/" + expected));
         }
 
         [TestCase("Queued", null)]
