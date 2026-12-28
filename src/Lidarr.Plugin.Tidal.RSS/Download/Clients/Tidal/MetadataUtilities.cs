@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Text;
 using Newtonsoft.Json.Linq;
@@ -54,15 +53,15 @@ namespace NzbDrone.Core.Download.Clients.Tidal
             }
         }
 
+        /// <summary>
+        /// Makes a value safe as a file or folder name, also over a network share: Samba shows a name that Windows
+        /// does not allow under a generated short name, so the path Lidarr reports does not exist there. The list is
+        /// written out because Path.GetInvalidFileNameChars() holds only '/' and NUL on Linux.
+        /// </summary>
         public static string CleanPath(string str)
         {
-            var invalid = Path.GetInvalidFileNameChars();
-            for (var i = 0; i < invalid.Length; i++)
-            {
-                var c = invalid[i];
-                str = str.Replace(c, '_');
-            }
-            return str;
+            var clean = string.Concat(str.Select(c => c < ' ' || "\\/:*?\"<>|".Contains(c) ? '_' : c));
+            return clean.EndsWith('.') || clean.EndsWith(' ') ? clean[..^1] + "_" : clean;
         }
     }
 }
