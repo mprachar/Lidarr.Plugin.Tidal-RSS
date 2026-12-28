@@ -29,12 +29,11 @@ internal class DashInfo
         var firstRepresentation = firstAdaptationSet?.Representations?[0];
         var firstSegmentTemplate = firstRepresentation?.SegmentTemplates?[0];
 
-        // min segments count; i.e. .initialization + the very first of .media;
-        // see https://developers.broadpeak.io/docs/foundations-dash
-        var segmentsCount = 1 + 1;
+        // The initialization segment, then one per S plus its repeats
+        var segmentsCount = 1;
 
         foreach (var s in firstSegmentTemplate?.SegmentTimelines?[0].Ss!)
-            segmentsCount += s.R == null ? 1 : s.R.Value;
+            segmentsCount += 1 + (s.R ?? 0);
 
         var urls = new string[segmentsCount];
         for (var i = 0; i < segmentsCount; i++)

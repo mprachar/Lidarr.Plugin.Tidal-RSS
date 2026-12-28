@@ -12,16 +12,21 @@ namespace Lidarr.Plugin.Tidal.RSS.Test
     public class TrackDownloadRunnerFixture
     {
         private readonly ConcurrentDictionary<string, int> _tries = new();
+        private int _errors;
 
         [SetUp]
-        public void Setup() => _tries.Clear();
+        public void Setup()
+        {
+            _tries.Clear();
+            _errors = 0;
+        }
 
         private async Task<string[]> Run(Func<string, int, Task> track, CancellationToken token = default)
         {
             var failed = await TrackDownloadRunner.RunAsync(
                 new[] { "a", "b", "c" },
                 (id, _) => track(id, _tries.AddOrUpdate(id, 1, (_, n) => n + 1)),
-                (_, _) => { },
+                (_, _) => Interlocked.Increment(ref _errors),
                 2,
                 TimeSpan.Zero,
                 token);
@@ -68,6 +73,7 @@ namespace Lidarr.Plugin.Tidal.RSS.Test
                 },
                 source.Token));
             Assert.That(_tries.Values, Is.All.EqualTo(1));
+            Assert.That(_errors, Is.Zero);
         }
     }
 }

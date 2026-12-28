@@ -86,7 +86,9 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
                 Bitrate = quality,
                 Status = status,
                 TotalSize = persisted.TotalSize,
-                DownloadFolder = persisted.DownloadFolder,
+                // An unfinished order starts over and sets its folder again. One saved by an older version
+                // names a folder it may share, which Lidarr would delete if the order failed first
+                DownloadFolder = status == DownloadItemStatus.Queued ? null : persisted.DownloadFolder,
                 FailureMessage = persisted.FailureMessage,
                 _tidalUrl = tidalUrl,
                 _tidalAlbum = tidalAlbum,
@@ -187,10 +189,13 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
         }
 
         /// <summary>
-        /// The order's own folder. Lidarr deletes the folder of a failed download, so two orders of one
-        /// album must not share it; the start of the order's ID tells them apart.
+        /// Every order has its own folder. Lidarr deletes the folder of a failed download, so two orders of
+        /// one album must not share it; the start of the order's ID tells them apart.
         /// </summary>
-        internal string AlbumFolder(string artistAndAlbum) => $"{artistAndAlbum} [{ID.Split('-')[0]}]";
+        internal string TrackPath(string downloadPath, string ext, JObject page) => Path.Combine(
+            downloadPath,
+            $"{MetadataUtilities.GetFilledTemplate("%albumartist%/%album%", ext, page, _tidalAlbum)} [{ID.Split('-')[0]}]",
+            MetadataUtilities.GetFilledTemplate("%volume% - %track% - %title%.%ext%", ext, page, _tidalAlbum));
 
         /// <summary>
         /// Marks the download failed. The message is what makes it visible to Lidarr: see <see cref="IsReported"/>.
@@ -210,7 +215,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
             var duration = page["duration"]!.Value<int>();
 
             var ext = (await TidalAPI.Instance.Client.Downloader.GetExtensionForTrack(track, Bitrate)).TrimStart('.');
-            var outPath = Path.Combine(settings.DownloadPath, AlbumFolder(MetadataUtilities.GetFilledTemplate("%albumartist%/%album%", ext, page, _tidalAlbum)), MetadataUtilities.GetFilledTemplate("%volume% - %track% - %title%.%ext%", ext, page, _tidalAlbum));
+            var outPath = TrackPath(settings.DownloadPath, ext, page);
             var outDir = Path.GetDirectoryName(outPath)!;
 
             DownloadFolder = outDir;
@@ -234,7 +239,7 @@ namespace NzbDrone.Core.Download.Clients.Tidal.Queue
             await TidalAPI.Instance.Client.Downloader.ApplyMetadataToFile(track, outPath, MediaResolution.s640, plainLyrics, token: cancellation);
 
             if (syncLyrics != null)
-                await CreateLrcFile(Path.Combine(outDir, MetadataUtilities.GetFilledTemplate("%volume% - %track% - %title%.%ext%", "lrc", page, _tidalAlbum)), syncLyrics);
+                await CreateLrcFile(TrackPath(settings.DownloadPath, "lrc", page), syncLyrics);
 
             // TODO: this is currently a waste of resources, if this pr ever gets merged, it can be reenabled
             // https://github.com/Lidarr/Lidarr/pull/4370

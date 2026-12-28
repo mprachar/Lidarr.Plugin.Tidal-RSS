@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using NLog;
 using NUnit.Framework;
@@ -119,9 +120,24 @@ namespace Lidarr.Plugin.Tidal.RSS.Test
         [Test]
         public void should_give_each_order_its_own_folder()
         {
-            var item = DownloadItem.FromPersisted(Saved("3b2a3caa-e630-41c6-b57c-d1ebe1ce6297", "Queued"));
+            var saved = Saved("3b2a3caa-e630-41c6-b57c-d1ebe1ce6297", "Queued");
+            saved.TidalAlbumJson = """{"title":"Album","artist":{"name":"Artist"},"artists":[],"numberOfTracks":1,"numberOfVolumes":1}""";
+            // By reflection: the built plugin carries its own copy of the JSON library, so its JObject is another type
+            var trackPath = typeof(DownloadItem).GetMethod("TrackPath", BindingFlags.Instance | BindingFlags.NonPublic);
+            var page = trackPath!.GetParameters()[2].ParameterType.GetMethod("Parse", new[] { typeof(string) })!
+                .Invoke(null, new object[] { """{"title":"Song","artist":{"name":"Artist"},"artists":[],"trackNumber":2,"volumeNumber":1}""" });
 
-            Assert.That(item.AlbumFolder("Artist/Album"), Is.EqualTo("Artist/Album [3b2a3caa]"));
+            Assert.That(trackPath.Invoke(DownloadItem.FromPersisted(saved), new[] { "/data", "flac", page }), Is.EqualTo("/data/Artist/Album [3b2a3caa]/01 - 02 - Song.flac"));
+        }
+
+        [TestCase("Queued", null)]
+        [TestCase("Completed", "/data/Artist/Album")]
+        public void should_forget_the_folder_of_an_unfinished_order_after_a_restart(string status, string expected)
+        {
+            var saved = Saved("1", status);
+            saved.DownloadFolder = "/data/Artist/Album";
+
+            Assert.That(DownloadItem.FromPersisted(saved).DownloadFolder, Is.EqualTo(expected));
         }
     }
 }
